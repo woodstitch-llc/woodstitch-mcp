@@ -14,7 +14,7 @@ scopes `openid` + `email` with a UserInfo endpoint and an RS256 ID token (subjec
 email from the account, verified because sign-in is Google or an emailed link); the plugin portal's
 domain challenge at /.well-known/openai-apps-challenge (token in a file).
 """
-import base64, hashlib, html, json, os, secrets, time, threading, urllib.parse
+import base64, hashlib, html, json, os, re, secrets, time, threading, urllib.parse
 from pathlib import Path
 import httpx
 
@@ -71,12 +71,37 @@ def _internal_ok(hdr: dict, payload: str) -> bool:
     return hmac.compare_digest(want, hdr.get("x-ws-sig", ""))
 
 
-def _redirect_host(uri: str) -> str:
+_HOST_RX = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+LOOPBACK = ("localhost", "127.0.0.1")
+
+
+def _safe_redirect(uri) -> str:
+    """Host of a redirect URI that every parser reads the same way, else ''.
+    Rejects anything where Python's urlparse and a browser's WHATWG parser could disagree on the host
+    (backslash, userinfo '@', percent-escapes or odd chars in the authority, whitespace/control chars),
+    fragments, and http:// other than a bare loopback host."""
+    if not isinstance(uri, str) or not uri or len(uri) > 2000:
+        return ""
+    if any(ord(ch) < 0x21 or ord(ch) > 0x7e for ch in uri) or "\\" in uri or "#" in uri:
+        return ""
     try:
-        u = urllib.parse.urlparse(uri)
-        return u.hostname or uri
+        u = urllib.parse.urlsplit(uri)
+        port = u.port
     except Exception:
-        return uri
+        return ""
+    if u.scheme not in ("https", "http") or not uri.startswith(u.scheme + "://"):
+        return ""
+    host = (u.hostname or "")
+    want = host + (f":{port}" if port is not None else "")
+    if not host or u.netloc.lower() != want or "@" in u.netloc or "%" in u.netloc or not _HOST_RX.match(host):
+        return ""
+    if u.scheme == "http" and host not in LOOPBACK:
+        return ""
+    return host
+
+
+def _redirect_host(uri: str) -> str:
+    return _safe_redirect(uri) or "an unrecognised address"
 
 
 def resolve_token(token: str) -> str:
@@ -339,7 +364,7 @@ async def handle(scope, receive, send) -> bool:
     if path == "/oauth/register" and method == "POST":
         meta = _form(await _body(receive), hdr.get("content-type", "application/json"))
         uris = meta.get("redirect_uris") or []
-        if not uris or not all(isinstance(u, str) and (u.startswith("https://") or u.startswith("http://localhost") or u.startswith("http://127.0.0.1")) for u in uris):
+        if not isinstance(uris, list) or not uris or len(uris) > 10 or not all(_safe_redirect(u) for u in uris):
             await _send(send, 400, {"error": "invalid_redirect_uri"}); return True
         cid = "wsc_" + secrets.token_urlsafe(16)
         rec = {"client_id": cid, "client_name": str(meta.get("client_name") or "Claude")[:80], "redirect_uris": uris,
@@ -352,7 +377,7 @@ async def handle(scope, receive, send) -> bool:
     if path == "/oauth/authorize" and method == "GET":
         q = {k: v[0] for k, v in urllib.parse.parse_qs(qs).items()}
         client = _load("clients").get(q.get("client_id", ""))
-        if not client or not _redirect_ok(client, q.get("redirect_uri", "")):
+        if not client or not _redirect_ok(client, q.get("redirect_uri", "")) or not _safe_redirect(q.get("redirect_uri", "")):
             await _send(send, 400, _msg("Can't connect", "This connection request isn't recognised. Remove the Woodstitch connector in Claude and add it again."), HTML, SEC); return True
         if q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge"):
             await _send(send, 400, _msg("Can't connect", "This app asked in a way Woodstitch doesn't support (PKCE S256 required)."), HTML, SEC); return True
