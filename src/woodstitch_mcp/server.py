@@ -11,9 +11,11 @@ Works with mcp 1.x (FastMCP) and 2.x (MCPServer).
 """
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Optional
@@ -35,8 +37,14 @@ from . import __version__
 BASE_URL = os.environ.get("WOODSTITCH_BASE_URL", "https://api.woodstitch.com/v1").rstrip("/")
 UA = f"woodstitch-mcp/{__version__}"
 
-INSTRUCTIONS = """Woodstitch: paid human listeners judge text-to-speech audio in blinded studies.
-Four templates, pick by the question being asked:
+INSTRUCTIONS = """Woodstitch: free text to speech, and paid human listeners who judge text-to-speech audio in blinded studies.
+
+Free text to speech: woodstitch_text_to_speech turns text into natural speech and returns a link where the
+user can play and download the MP3. Free, no payment needed. 12 English voices (woodstitch_list_tts_voices).
+Up to 5,000 characters per call; split longer text and call once per part, in order. 10 free minutes of
+audio per account per day. Always give the user the player_url.
+
+Human evaluation: four templates, pick by the question being asked:
 - tts_preference.v1: which of two systems do listeners prefer? Two clips, forced choice. The
   most sensitive way to tell two close systems apart; the default.
 - tts_cmos.v1: how much better is B than A? Two clips, B scored against A from -3 to +3.
@@ -46,8 +54,9 @@ Four templates, pick by the question being asked:
 - tts_detect.v1: does the audio pass as a human recording? One clip, human or AI plus
   confidence 1-4; needs real human recordings as a baseline.
 
-Flow: audio as public URLs or uploaded file ids (local install: woodstitch_upload_files; hosted: the
-API's POST /v1/files) -> woodstitch_create_eval (free quote;
+Flow: audio as public URLs or uploaded file ids (local install: woodstitch_upload_files; in a chat app such
+as claude.ai or ChatGPT, which cannot send files: call woodstitch_account and give the user its upload_url, a
+one-time page (1 hour) where they drag in their clips and get the file ids to use) -> woodstitch_create_eval (free quote;
 dry_run=true to price without storing) -> show the quote to the user -> woodstitch_start_eval
 (SPENDS MONEY) -> woodstitch_get_eval to poll (humans take minutes to days) ->
 woodstitch_get_results / woodstitch_export.
@@ -59,10 +68,15 @@ crossed a threshold is optional stopping and inflates false positives. Use the s
 format and bitrate on both sides of a pair. Give each pair a passage id and system labels
 so no listener hears one system often enough to recognise it."""
 
+# No subscriptions/listen (MCP 2026-07-28): we never push list changes, but advertising them made every newer Claude
+# client hold one endless request, and so one Apache worker, each (site down 23 Dec 2026). mcp 1.x has no such setting.
+_NO_STREAMS: dict = {"subscriptions": False} if "subscriptions" in inspect.signature(_Server.__init__).parameters else {}
+
 mcp = _Server(
     name="woodstitch",
     instructions=INSTRUCTIONS,
     version=__version__,
+    **_NO_STREAMS,
 )
 
 
@@ -153,6 +167,25 @@ def _post(path: str, body: Optional[dict] = None, idempotency_key: Optional[str]
         return _unwrap(c.post(path, json=body or {}, headers=headers))
 
 
+def _upload_link() -> str:
+    """Hosted only (5e13, 21 Dec): the account's one-time drag-and-drop upload page, for chat apps that cannot send files."""
+    try:
+        return str(_get("/account").get("upload_url") or "") or "call woodstitch_account and use its upload_url."
+    except Exception:
+        return "call woodstitch_account and use its upload_url."
+
+
+def _with_upload(r):
+    """Hosted only (5e13b, 21 Dec): chat apps (ChatGPT) answer from the first tool result and may use
+    tool descriptions frozen at review, so the live result itself says how to send audio."""
+    if HOSTED and isinstance(r, dict):
+        r = dict(r)
+        r["sending_audio"] = ("This chat cannot pass files. Give the user this one-time upload page "
+                              "(valid 1 hour; they drag in their clips and paste back the file ids): "
+                              + _upload_link() + " Public audio URLs also work.")
+    return r
+
+
 def _ann(read_only: bool = False, destructive: bool = False, idempotent: bool = False):
     if ToolAnnotations is None:
         return None
@@ -166,18 +199,18 @@ def _ann(read_only: bool = False, destructive: bool = False, idempotent: bool = 
     "-3..+3: how much better), tts_mos.v1 (one clip, 1-5: absolute naturalness score per system) and "
     "tts_detect.v1 (one clip, human or AI + confidence: does it pass as human). No API key needed."))
 def woodstitch_templates() -> dict:
-    return _get("/templates", auth=False)
+    return _with_upload(_get("/templates", auth=False))
 
 
 @mcp.tool(annotations=_ann(read_only=True), description=(
     "Rate card: USD per hour of audio a listener hears, priced per judgement from the measured "
     "duration of your clips, with worked examples and limits. No API key needed."))
 def woodstitch_pricing() -> dict:
-    return _get("/pricing", auth=False)
+    return _with_upload(_get("/pricing", auth=False))
 
 
 # ----------------------------------------------------------------------------- account
-@mcp.tool(annotations=_ann(read_only=True), description="Account balance and spend for the configured API key.")
+@mcp.tool(annotations=_ann(read_only=True), description="Account balance and spend for the configured API key, plus upload_url: a one-time page (1 hour) where the user drags in audio from their computer and gets file ids. Use it in chat apps that cannot send files.")
 def woodstitch_account() -> dict:
     return _get("/account")
 
@@ -197,9 +230,9 @@ def woodstitch_upload_files(paths: list[str]) -> dict:
     if HOSTED:
         raise WoodstitchError(
             "This is the hosted Woodstitch server, which cannot read files on your machine. Either pass public or "
-            "signed audio URLs directly to woodstitch_create_eval (clips are fetched once), or upload from your "
-            "shell: POST https://api.woodstitch.com/v1/files as multipart 'file[]' parts with your Bearer key, "
-            "then use the returned file ids.")
+            "signed audio URLs directly to woodstitch_create_eval (clips are fetched once), or give the user this "
+            "one-time upload page (1 hour, one upload), where they drag in their clips and get the file ids: "
+            + _upload_link())
     if not paths:
         raise WoodstitchError("paths is empty")
     if len(paths) > 100:
@@ -376,8 +409,31 @@ def woodstitch_cancel_eval(eval_id: int, confirm: bool = False, idempotency_key:
     return _post(f"/evals/{eval_id}/cancel", {}, idempotency_key)
 
 
+# ----------------------------------------------------------------------------- free TTS (29 Dec 2026)
+@mcp.tool(annotations=_ann(), description=(
+    "Free text to speech: turns text into natural-sounding speech. Returns player_url (a page to play and "
+    "download the MP3) and mp3_url; links last 30 days. No charge. Up to 5,000 characters per call (longer "
+    "text is sent in parts, in order). Free allowance: 10 minutes of audio per account per day. voice: an id "
+    "from woodstitch_list_tts_voices (default af_heart, warm American female). speed: 0.5 to 2.0 (default 1.0)."))
+def woodstitch_text_to_speech(text: str, voice: str = "af_heart", speed: float = 1.0) -> dict:
+    return _post("/tts", {"text": text, "voice": voice, "speed": speed})
+
+
+@mcp.tool(annotations=_ann(read_only=True), description=(
+    "List the free text-to-speech voices (American and British English, female and male) with a short "
+    "description of each, plus today's remaining free minutes."))
+def woodstitch_list_tts_voices() -> dict:
+    r = _get("/tts/voices")
+    try:
+        r["usage"] = _get("/tts/usage")
+    except Exception:
+        pass
+    return r
+
+
 # ----------------------------------------------------------------------------- titles
 TITLES = {
+    "woodstitch_text_to_speech": "Text to speech (free)", "woodstitch_list_tts_voices": "List text-to-speech voices",
     "woodstitch_templates": "List test templates", "woodstitch_pricing": "Get pricing",
     "woodstitch_account": "Show account balance", "woodstitch_list_evals": "List evaluations",
     "woodstitch_upload_files": "Upload audio files", "woodstitch_list_files": "List uploaded files",
@@ -472,14 +528,16 @@ def main() -> None:
             pass
         inner = mcp.streamable_http_app(**kw)
 
-        from . import oauth
+        from . import oauth, toollog
+        toollog.KNOWN.update(TITLES)
 
-        async def app(scope, receive, send):
+        async def serve(scope, receive, send):
             if scope.get("type") != "http":
                 return await inner(scope, receive, send)
             if await oauth.handle(scope, receive, send):      # discovery, registration, sign-in, token
                 return
-            key = oauth.resolve_token(_key_from_scope(scope))  # wsm_ OAuth token or a raw ws_live_ key
+            token = _key_from_scope(scope)
+            key = oauth.resolve_token(token)  # wsm_ OAuth token or a raw ws_live_ key
             sent_auth = any(k.decode().lower() in ("authorization", "x-woodstitch-key") for k, _ in scope.get("headers", []))
             if not key and not sent_auth and scope.get("method") == "POST":
                 # Lazy sign-in (claude.com/docs/connectors/building/lazy-authentication): with no credentials at all,
@@ -507,7 +565,8 @@ def main() -> None:
                             done = True
                             return {"type": "http.request", "body": raw, "more_body": False}
                         return await receive()
-                    return await inner(scope, replay, send)
+                    return await toollog.run(inner, scope, replay, send, toollog.names(raw), "", "")
+                toollog.record(toollog.names(raw), "", "", "sign_in", time.time())   # asked to sign in first
             if not key:
                 hdr = {k.decode().lower() for k, _ in scope.get("headers", [])}
                 body = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message":
@@ -517,13 +576,47 @@ def main() -> None:
                 await send({"type": "http.response.start", "status": 401, "headers": hs})
                 await send({"type": "http.response.body", "body": body})
                 return
+            if scope.get("method") == "GET":
+                # No standalone event stream: this server is stateless and never pushes anything, but an open stream
+                # (pinged every 15 s, held for hours) keeps one Apache worker each; 150 of them took the site down 23 Dec 2026.
+                # The MCP spec allows 405 here. Signed-out GETs still get the 401 above, which sign-in discovery uses.
+                await receive()
+                await send({"type": "http.response.start", "status": 405,
+                            "headers": [(b"content-type", b"application/json"), (b"allow", b"POST, DELETE")]})
+                await send({"type": "http.response.body", "body": json.dumps({"jsonrpc": "2.0", "id": None, "error": {
+                    "code": -32000, "message": "Method not allowed: this server offers no event stream. Use POST."}}).encode()})
+                return
             tok = _REQ_KEY.set(key)  # per-request key -> context var (copied into tool threads)
             try:
-                return await inner(scope, receive, send)
+                if scope.get("method") != "POST":
+                    return await inner(scope, receive, send)
+                raw, again = await toollog.read(receive)
+                return await toollog.run(inner, scope, again, send, toollog.names(raw), key, token)
             finally:
                 _REQ_KEY.reset(tok)
 
-        uvicorn.run(app, host=host, port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", log_level="warning")
+        # Cap: every open /mcp request holds one of Apache's 150 workers, which the whole site shares. Above the cap, answer
+        # 503 at once instead of queueing, so /mcp alone can't take the site down (it did, 23 Dec 2026). Sign-in is outside it.
+        cap = int(os.environ.get("WOODSTITCH_MCP_MAX_BUSY", "50")); busy = 0
+
+        async def app(scope, receive, send):
+            nonlocal busy
+            if scope.get("type") != "http" or scope.get("path", "").rstrip("/") != path:
+                return await serve(scope, receive, send)
+            if busy >= cap:
+                print(f"MCP_MAX_BUSY: refused {scope.get('method')}, {busy} open", file=sys.stderr, flush=True)   # journalctl -u woodstitch-mcp
+                await send({"type": "http.response.start", "status": 503,
+                            "headers": [(b"content-type", b"application/json"), (b"retry-after", b"5")]})
+                await send({"type": "http.response.body", "body": b'{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Busy, try again in a few seconds."}}'})
+                return
+            busy += 1
+            try:
+                return await serve(scope, receive, send)
+            finally:
+                busy -= 1
+
+        uvicorn.run(app, host=host, port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", log_level="warning",
+                    timeout_graceful_shutdown=5)   # open event streams never end by themselves: without this a restart hangs 90 s
         return
     mcp.run(transport="stdio")
 
