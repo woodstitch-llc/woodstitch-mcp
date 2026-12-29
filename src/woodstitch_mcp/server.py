@@ -124,7 +124,7 @@ def _key(required: bool = True) -> Optional[str]:
     if not k and required:
         raise WoodstitchError(
             ("No Woodstitch API key on this request. Send it as 'Authorization: Bearer ws_live_...'. "
-             "Create one at https://woodstitch.com/app/api-keys, or POST https://api.woodstitch.com/v1/start for a trial key.")
+             "Create one at https://woodstitch.com/app/api-keys.")
             if HOSTED else
             ("WOODSTITCH_API_KEY is not set. Create a key at https://woodstitch.com/app/api-keys "
              "and start the server with that variable in its environment.")
