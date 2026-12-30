@@ -78,7 +78,7 @@ body{font-family:var(--font-sans,system-ui,-apple-system,"Segoe UI",Roboto,sans-
   au.onerror=function(){if(res)fail('This player could not load the audio. Open it here: '+res.player_url)};
   $('bar').onclick=function(e){if(au.duration){var b=this.getBoundingClientRect();au.currentTime=au.duration*(e.clientX-b.left)/b.width}};
   $('dl').onclick=function(){if(res)openUrl(res.mp3_url+'?dl=1')};
-  req('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Woodstitch TTS player',version:'1.0.0'},appCapabilities:{}})
+  req('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Woodstitch TTS player',version:'1.0.0'},appCapabilities:{availableDisplayModes:['inline']}})
     .then(function(r){hostCaps=(r&&r.hostCapabilities)||{};theme(r&&r.hostContext);note('ui/notifications/initialized',{});size()})
     .catch(function(){note('ui/notifications/initialized',{})});
   window.addEventListener('resize',size);

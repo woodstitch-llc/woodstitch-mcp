@@ -42,7 +42,8 @@ INSTRUCTIONS = """Woodstitch: free text to speech, and paid human listeners who 
 Free text to speech: woodstitch_text_to_speech turns text into natural speech and returns a link where the
 user can play and download the MP3. Free, no payment needed. 12 English voices (woodstitch_list_tts_voices).
 Up to 5,000 characters per call; split longer text and call once per part, in order. 10 free minutes of
-audio per account per day. Always give the user the player_url.
+audio per account per day. In apps that support MCP Apps (such as claude.ai) a Woodstitch audio player is shown
+with each result, ready to play; the player_url link also works everywhere.
 
 Human evaluation: four templates, pick by the question being asked:
 - tts_preference.v1: which of two systems do listeners prefer? Two clips, forced choice. The
