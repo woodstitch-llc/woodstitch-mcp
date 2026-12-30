@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark}
+html,body{margin:0;background:transparent}
+body{font-family:var(--font-sans,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);color:var(--color-text-primary,light-dark(#1c1b1f,#f4f2ee))}
+.card{box-sizing:border-box;padding:14px 16px;border:1px solid var(--color-border-primary,light-dark(#e7e2da,#3a3836));border-radius:var(--border-radius-lg,12px);background:var(--color-background-primary,light-dark(#fff,#1f1e1d))}
+.top{display:flex;align-items:center;gap:12px}
+.play{flex:none;width:44px;height:44px;border-radius:50%;border:0;cursor:pointer;background:var(--color-text-primary,light-dark(#1c1b1f,#f4f2ee));color:var(--color-background-primary,light-dark(#fff,#1f1e1d));display:grid;place-items:center}
+.play:disabled{opacity:.4;cursor:default}
+.play svg{width:18px;height:18px;fill:currentColor}
+.mid{flex:1;min-width:0}
+.title{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{font-size:12px;color:var(--color-text-secondary,light-dark(#6b6670,#a8a3a0));margin-top:2px}
+.bar{position:relative;height:6px;border-radius:3px;margin-top:8px;cursor:pointer;background:var(--color-border-primary,light-dark(#ece8e2,#3a3836))}
+.fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:3px;background:var(--color-text-primary,light-dark(#1c1b1f,#f4f2ee))}
+.acts{display:flex;gap:6px;flex:none}
+.btn{font:inherit;font-size:12px;padding:6px 10px;border-radius:8px;cursor:pointer;border:1px solid var(--color-border-primary,light-dark(#e7e2da,#3a3836));background:transparent;color:inherit}
+.quote{font-size:12px;color:var(--color-text-secondary,light-dark(#6b6670,#a8a3a0));margin:10px 0 0;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.err{font-size:13px}
+.hide{display:none}
+</style></head><body>
+<div class="card" id="card">
+  <div class="top">
+    <button class="play" id="play" disabled aria-label="Play"><svg id="ico" viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg></button>
+    <div class="mid">
+      <div class="title" id="title">Making your audio…</div>
+      <div class="meta" id="meta">Woodstitch free text to speech</div>
+      <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
+    </div>
+    <div class="acts"><button class="btn hide" id="dl">Download</button></div>
+  </div>
+  <p class="quote hide" id="quote"></p>
+</div>
+<audio id="au" preload="auto"></audio>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)};
+  var au=$('au'), nextId=1, pending={}, hostCaps={}, res=null, VOICES={af_heart:'Heart',af_bella:'Bella',af_nicole:'Nicole',af_aoede:'Aoede',af_sarah:'Sarah',am_michael:'Michael',am_fenrir:'Fenrir',am_puck:'Puck',bf_emma:'Emma',af_kore:'Kore',bm_george:'George',bm_fable:'Fable'};
+  var PLAY='<path d="M7 4.5v15l13-7.5z"/>', PAUSE='<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
+  function send(m){window.parent.postMessage(m,'*')}
+  function req(method,params){var id=nextId++;send({jsonrpc:'2.0',id:id,method:method,params:params||{}});return new Promise(function(ok,no){pending[id]={ok:ok,no:no}})}
+  function note(method,params){send({jsonrpc:'2.0',method:method,params:params||{}})}
+  function size(){note('ui/notifications/size-changed',{width:document.body.scrollWidth,height:$('card').offsetHeight+2})}
+  function fmt(s){s=Math.max(0,Math.round(s||0));return Math.floor(s/60)+':'+('0'+s%60).slice(-2)}
+  function theme(ctx){if(!ctx)return;var v=ctx.styles&&ctx.styles.variables;if(v)for(var k in v)document.documentElement.style.setProperty(k,v[k]);if(ctx.theme)document.documentElement.style.colorScheme=ctx.theme}
+  function openUrl(u){req('ui/open-link',{url:u}).catch(function(){window.open(u,'_blank')})}
+  function show(r){
+    if(!r||!r.mp3_url){return}
+    res=r;au.src=r.mp3_url;$('play').disabled=false;
+    var v=VOICES[r.voice]||r.voice||'';
+    $('title').textContent='Your audio'+(v?' · '+v:'');
+    $('meta').textContent=fmt(r.duration_s)+' · free text to speech by Woodstitch';
+    $('dl').classList.remove('hide');size();
+  }
+  function fail(t){$('title').textContent='Could not make the audio';$('meta').textContent=t||'';$('meta').className='meta err';size()}
+  function onResult(p){
+    if(!p)return;
+    var r=p.structuredContent;
+    if(r&&r.result&&!r.mp3_url)r=r.result;
+    if(!r||!r.mp3_url){try{var t=(p.content||[]).filter(function(c){return c.type==='text'})[0];r=JSON.parse(t.text)}catch(e){}}
+    if(p.isError||!r||!r.mp3_url){var m=(p.content&&p.content[0]&&p.content[0].text)||'';return fail(m.slice(0,200))}
+    show(r);
+  }
+  function onInput(p){var a=p&&p.arguments;if(a&&a.text){$('quote').textContent='“'+String(a.text).slice(0,300)+'”';$('quote').classList.remove('hide');size()}}
+  window.addEventListener('message',function(e){
+    var m=e.data;if(!m||m.jsonrpc!=='2.0')return;
+    if(m.id!=null&&!m.method&&pending[m.id]){var p=pending[m.id];delete pending[m.id];m.error?p.no(m.error):p.ok(m.result);return}
+    if(m.method==='ui/notifications/tool-input')onInput(m.params);
+    else if(m.method==='ui/notifications/tool-result')onResult(m.params);
+    else if(m.method==='ui/notifications/host-context-changed')theme(m.params);
+    else if(m.id!=null&&m.method){send({jsonrpc:'2.0',id:m.id,result:{}})}
+  });
+  $('play').onclick=function(){if(au.paused){au.play()}else{au.pause()}};
+  au.onplay=function(){$('ico').innerHTML=PAUSE;$('play').setAttribute('aria-label','Pause')};
+  au.onpause=au.onended=function(){$('ico').innerHTML=PLAY;$('play').setAttribute('aria-label','Play')};
+  au.ontimeupdate=function(){if(au.duration)$('fill').style.width=(100*au.currentTime/au.duration)+'%';if(res)$('meta').textContent=fmt(au.currentTime)+' / '+fmt(res.duration_s)+' · free text to speech by Woodstitch'};
+  au.onerror=function(){if(res)fail('This player could not load the audio. Open it here: '+res.player_url)};
+  $('bar').onclick=function(e){if(au.duration){var b=this.getBoundingClientRect();au.currentTime=au.duration*(e.clientX-b.left)/b.width}};
+  $('dl').onclick=function(){if(res)openUrl(res.mp3_url+'?dl=1')};
+  req('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Woodstitch TTS player',version:'1.0.0'},appCapabilities:{}})
+    .then(function(r){hostCaps=(r&&r.hostCapabilities)||{};theme(r&&r.hostContext);note('ui/notifications/initialized',{});size()})
+    .catch(function(){note('ui/notifications/initialized',{})});
+  window.addEventListener('resize',size);
+})();
+</script>
+</body></html>

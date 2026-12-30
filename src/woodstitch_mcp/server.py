@@ -410,7 +410,11 @@ def woodstitch_cancel_eval(eval_id: int, confirm: bool = False, idempotency_key:
 
 
 # ----------------------------------------------------------------------------- free TTS (29 Dec 2026)
-@mcp.tool(annotations=_ann(), description=(
+TTS_PLAYER_URI = "ui://woodstitch/tts-player.html"
+_TTS_UI = {"ui": {"resourceUri": TTS_PLAYER_URI}, "ui/resourceUri": TTS_PLAYER_URI} if "meta" in inspect.signature(mcp.tool).parameters else None
+
+
+@mcp.tool(annotations=_ann(), meta=_TTS_UI, description=(
     "Free text to speech: turns text into natural-sounding speech. Returns player_url (a page to play and "
     "download the MP3) and mp3_url; links last 30 days. No charge. Up to 5,000 characters per call (longer "
     "text is sent in parts, in order). Free allowance: 10 minutes of audio per account per day. voice: an id "
@@ -429,6 +433,25 @@ def woodstitch_list_tts_voices() -> dict:
     except Exception:
         pass
     return r
+
+
+def _register_tts_player() -> None:
+    """MCP Apps (29 Dec 2026): an inline audio player for woodstitch_text_to_speech results in hosts that render
+    ui:// resources (claude.ai). Other clients ignore it and use player_url as before."""
+    try:
+        from mcp.server.apps import APP_MIME_TYPE, EXTENSION_ID
+        from mcp.server.mcpserver.resources import TextResource
+        html = (Path(__file__).parent / "tts_player.html").read_text()
+        mcp.add_resource(TextResource(uri=TTS_PLAYER_URI, name="tts-player", title="Woodstitch audio player",
+                                      mime_type=APP_MIME_TYPE, text=html,
+                                      meta={"ui": {"csp": {"resourceDomains": ["https://woodstitch.com"]},
+                                                   "prefersBorder": False}}))
+        mcp._lowlevel_server.extensions[EXTENSION_ID] = {}
+    except Exception as e:  # older SDK: the tool still works, just without the inline player
+        print(f"tts player not registered: {e}", file=sys.stderr)
+
+
+_register_tts_player()
 
 
 # ----------------------------------------------------------------------------- titles
