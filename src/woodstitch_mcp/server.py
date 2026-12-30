@@ -48,6 +48,17 @@ pass a voice of that language. Markdown, links and tables are cleaned up before 
 audio per account per day. In apps that support MCP Apps (such as claude.ai) a Woodstitch audio player is shown
 with each result, ready to play; the player_url link also works everywhere.
 
+Voice design (free): woodstitch_design_voice makes up to 3 new voices from a description of how the voice should sound;
+the user listens, picks one, and woodstitch_save_voice keeps it on their account under a name they choose, usable as
+voice in woodstitch_text_to_speech from then on. Free: 3 designs a day and 5 saved voices. Real people and
+existing characters can't be used as descriptions. woodstitch_list_tts_voices shows the user's saved voices under your_voices.
+Credits (pay as you go, 100 credits = $1, one-time packs from $5, no subscription): free use covers 30 minutes of audio a
+day, all voices, 3 designs a day and 5 saved voices. Only three things cost credits: audio beyond the free 30 minutes
+(10 credits a minute), saving a clone of the user's own voice (900 credits, once) and designs beyond 3 a day (50 credits).
+A paid request first returns object 'payment_required' with the price, balance and a quote_id (or a buy_url when the
+balance is short). Tell the user the price plainly and ask; repeat the call with quote_id only after they say yes. Never
+spend credits on your own initiative. woodstitch_tts_account shows the balance.
+
 Human evaluation: four templates, pick by the question being asked:
 - tts_preference.v1: which of two systems do listeners prefer? Two clips, forced choice. The
   most sensitive way to tell two close systems apart; the default.
@@ -425,18 +436,24 @@ _TTS_UI = {"ui": {"resourceUri": TTS_PLAYER_URI}, "ui/resourceUri": TTS_PLAYER_U
     "natural_bella, natural_michael, natural_fenrir, natural_emma, natural_george) take up to 5,000 characters per "
     "call; fast voices (English, Spanish, French, Hindi, Italian, Brazilian Portuguese, Japanese, Mandarin) take up "
     "to 50,000 characters per call as one MP3. Leave voice empty for the default: natural_june, or af_heart for "
-    "text over 5,000 characters. speed: 0.5 to 2.0 (default 1.0). Free allowance: 30 minutes of audio per account "
-    "per day."))
-def woodstitch_text_to_speech(text: str, voice: str = "", speed: float = 1.0) -> dict:
+    "text over 5,000 characters. A voice the user designed and saved (woodstitch_design_voice) can be passed by its "
+    "name or id. speed: 0.5 to 2.0 (default 1.0). Free: 30 minutes of audio per account per day. After that, audio costs "
+    "credits (10 credits = $0.10 per minute, by the second): the result is then object 'payment_required' with the price, "
+    "balance and a quote_id (or a buy_url if the balance is short). Tell the user the price and ask; only if they agree, call "
+    "again with the same arguments plus quote_id. Never pass a quote_id the user did not agree to."))
+def woodstitch_text_to_speech(text: str, voice: str = "", speed: float = 1.0, quote_id: str = "") -> dict:
     body = {"text": text, "speed": speed}
     if voice:
         body["voice"] = voice
+    if quote_id:
+        body["quote_id"] = quote_id
     return _post("/tts", body)
 
 
 @mcp.tool(annotations=_ann(read_only=True), description=(
     "List the free text-to-speech voices with language, accent, gender, model (natural or fast), the most "
-    "characters each takes per call and a short description, plus today's remaining free minutes."))
+    "characters each takes per call and a short description, the user's own saved voices (your_voices), voice designs "
+    "left today, plus today's remaining free minutes."))
 def woodstitch_list_tts_voices() -> dict:
     r = _get("/tts/voices")
     try:
@@ -444,6 +461,57 @@ def woodstitch_list_tts_voices() -> dict:
     except Exception:
         pass
     return r
+
+
+@mcp.tool(annotations=_ann(), meta=_TTS_UI, description=(
+    "Free voice design: create a brand-new voice from a text description of how it should sound (age, gender, tone, "
+    "accent, energy, pace), e.g. 'a gravelly old sea captain, slow and warm' or 'a bubbly young woman, fast and funny'. "
+    "Returns up to 3 options, each with a short preview (player_url / mp3_url); in claude.ai a player shows all three. "
+    "Let the user listen and pick, then call woodstitch_save_voice with that option's draft_id and a name. "
+    "Descriptions must describe a voice, not a real person or an existing character (those are refused). "
+    "sample_text (optional, up to 300 characters): what the previews should say, e.g. a line from the user's script. "
+    "Free: 3 designs per account per day and 5 saved voices; more designs cost 50 credits ($0.50) each, via the same "
+    "payment_required / quote_id step as text to speech (ask the user first). Takes about 20-40 seconds."))
+def woodstitch_design_voice(description: str, sample_text: str = "", quote_id: str = "") -> dict:
+    body = {"description": description}
+    if quote_id:
+        body["quote_id"] = quote_id
+    if sample_text:
+        body["sample_text"] = sample_text
+    return _post("/tts/voices/design", body)
+
+
+@mcp.tool(annotations=_ann(), description=(
+    "Save one of the options from woodstitch_design_voice to the user's account under a name (1-30 characters). "
+    "Afterwards pass that name (or the returned id) as voice to woodstitch_text_to_speech, in any chat. "
+    "Up to 5 saved voices per account; drafts expire after 24 hours."))
+def woodstitch_save_voice(draft_id: str, name: str) -> dict:
+    return _post("/tts/voices/save", {"draft_id": draft_id, "name": name})
+
+
+@mcp.tool(annotations=_ann(destructive=True, idempotent=True), description=(
+    "Delete one of the user's saved voices (id from woodstitch_list_tts_voices, your_voices). Frees a slot for a new one."))
+def woodstitch_delete_voice(voice_id: str) -> dict:
+    with _client() as c:
+        return _unwrap(c.delete(f"/tts/voices/{voice_id}"))
+
+
+@mcp.tool(annotations=_ann(), description=(
+    "Clone the user's OWN voice. Saving the clone costs 900 credits ($9), once; recording and a preview are free. Returns "
+    "record_url, a one-time page (1 hour) where the user records, live in their browser, a short passage and a random "
+    "consent sentence (about a minute, quiet room), hears a preview, and presses Save (they can add credits there). Only "
+    "their own voice can be cloned. Tell the user the price before sending the link. Afterwards the voice is in your_voices "
+    "(woodstitch_list_tts_voices) and works as voice in woodstitch_text_to_speech like any other voice. Never use this to "
+    "copy someone else's voice."))
+def woodstitch_clone_my_voice() -> dict:
+    return _post("/tts/voices/clone", {})
+
+
+@mcp.tool(annotations=_ann(read_only=True), description=(
+    "The user's text-to-speech account: credits balance, free minutes used and left today, voice designs left today, "
+    "saved voices, prices, and a link to add credits (one-time packs from $5, no subscription)."))
+def woodstitch_tts_account() -> dict:
+    return _get("/tts/usage")
 
 
 def _register_tts_player() -> None:
