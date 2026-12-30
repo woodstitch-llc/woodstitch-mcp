@@ -44,7 +44,7 @@ user can play and download the MP3. Free, no payment needed. 43 voices (woodstit
 English voices (the default; up to 5,000 characters per call) and 36 fast voices in English, Spanish, French,
 Hindi, Italian, Brazilian Portuguese, Japanese and Mandarin (up to 50,000 characters per call, one MP3). With no
 voice given, text up to 5,000 characters gets natural_june and longer text gets af_heart. For non-English text,
-pass a voice of that language. Markdown, links and tables are cleaned up before reading. 3 free hours of
+pass a voice of that language. Markdown, links and tables are cleaned up before reading. 30 free minutes of
 audio per account per day. In apps that support MCP Apps (such as claude.ai) a Woodstitch audio player is shown
 with each result, ready to play; the player_url link also works everywhere.
 
@@ -425,7 +425,7 @@ _TTS_UI = {"ui": {"resourceUri": TTS_PLAYER_URI}, "ui/resourceUri": TTS_PLAYER_U
     "natural_bella, natural_michael, natural_fenrir, natural_emma, natural_george) take up to 5,000 characters per "
     "call; fast voices (English, Spanish, French, Hindi, Italian, Brazilian Portuguese, Japanese, Mandarin) take up "
     "to 50,000 characters per call as one MP3. Leave voice empty for the default: natural_june, or af_heart for "
-    "text over 5,000 characters. speed: 0.5 to 2.0 (default 1.0). Free allowance: 3 hours of audio per account "
+    "text over 5,000 characters. speed: 0.5 to 2.0 (default 1.0). Free allowance: 30 minutes of audio per account "
     "per day."))
 def woodstitch_text_to_speech(text: str, voice: str = "", speed: float = 1.0) -> dict:
     body = {"text": text, "speed": speed}
