@@ -427,10 +427,12 @@ _TTS_UI = {"ui": {"resourceUri": TTS_PLAYER_URI}, "ui/resourceUri": TTS_PLAYER_U
 
 
 @mcp.tool(annotations=_ann(), meta=_TTS_UI, description=(
-    "Free text to speech: turns text into natural-sounding speech. Returns player_url (a page to play and "
+    "Free text to speech: read text aloud or make a voiceover / narration (TikTok, Shorts, YouTube, ads, audiobooks, "
+    "podcasts, lessons, kids' stories) in natural-sounding voices. Returns player_url (a page to play and "
     "download the MP3) and mp3_url; links last 30 days. No charge. Markdown, links and tables are cleaned up "
-    "before reading. voice: an id from woodstitch_list_tts_voices; genre voices (e.g. natural_arlo horror, natural_edmund documentary, "
-    "natural_duke trailer, natural_hazel kids) have a category there. Other natural English voices (natural_june, natural_heart, "
+    "before reading. voice: an id from woodstitch_list_tts_voices. For a genre or style (horror, documentary, ad, trailer, "
+    "kids' story, explainer, faith, true crime, characters, story shorts) call woodstitch_list_tts_voices(category=...) and "
+    "pick from those. General natural English voices (natural_june, natural_heart, "
     "natural_bella, natural_michael, natural_fenrir, natural_emma, natural_george) take up to 5,000 characters per "
     "call; fast voices (English, Spanish, French, Hindi, Italian, Brazilian Portuguese, Japanese, Mandarin) take up "
     "to 50,000 characters per call as one MP3. Leave voice empty for the default: natural_june, or af_heart for "
@@ -448,16 +450,55 @@ def woodstitch_text_to_speech(text: str, voice: str = "", speed: float = 1.0, qu
     return _post("/tts", body)
 
 
+_CATS = {"stories": "story shorts (TikTok/Shorts narration, 'In this town...' stories)", "explainers": "science / how-things-work explainers",
+         "documentary": "history and documentary", "characters": "comedy and character voices", "ads": "ads and promos",
+         "faith": "faith, motivation, life lessons", "kids": "kids' and bedtime stories", "trailers": "trailers and recaps",
+         "horror": "horror and creepy stories", "truecrime": "true crime and mysteries"}
+
+
 @mcp.tool(annotations=_ann(read_only=True), description=(
-    "List the free text-to-speech voices with language, accent, gender, model (natural or fast), the most "
-    "characters each takes per call and a short description, plus today's remaining free minutes."))
-def woodstitch_list_tts_voices() -> dict:
+    "List the free text-to-speech voices. With no category: a short summary grouped by use case (genre voices for "
+    "video narration, general natural voices, and fast voices in 8 languages), plus today's free minutes. With "
+    "category (stories, explainers, documentary, characters, ads, faith, kids, trailers, horror, truecrime, general, "
+    "fast): full details for just those voices. Use the category view to choose a voice for a genre or style."))
+def woodstitch_list_tts_voices(category: str = "") -> dict:
     r = _get("/tts/voices")
+    vs = r.get("voices") or []
+    cat = (category or "").strip().lower().replace(" ", "").replace("-", "")
+    if cat:
+        if cat == "general":
+            sel = [v for v in vs if v.get("model") == "natural" and not v.get("category")]
+        elif cat == "fast":
+            sel = [v for v in vs if v.get("model") == "fast"]
+        else:
+            sel = [v for v in vs if (v.get("category") or "") == cat]
+        out = {"category": cat, "voices": sel}
+        if not sel:
+            out["note"] = "No voices in that category. Categories: " + ", ".join(list(_CATS) + ["general", "fast"])
+        return out
+    groups = []
+    for k, label in _CATS.items():
+        g = [v for v in vs if v.get("category") == k]
+        if g:
+            groups.append({"category": k, "for": label, "voices": [f'{v["id"]}: {v.get("name", "")}, {v.get("role", "")}'
+                                                                     f' ({v.get("gender", "")}, {v.get("accent", "")})' for v in g]})
+    gen = [v for v in vs if v.get("model") == "natural" and not v.get("category")]
+    groups.append({"category": "general", "for": "general narration and everyday reading (natural_june is the default)",
+                   "voices": [f'{v["id"]}: {v.get("description", "")} ({v.get("gender", "")}, {v.get("accent", "")})' for v in gen]})
+    fast = [v for v in vs if v.get("model") == "fast"]
+    langs = {}
+    for v in fast:
+        langs.setdefault(v.get("language", ""), []).append(v["id"])
+    groups.append({"category": "fast", "for": "other languages and very long text (up to 50,000 characters)",
+                   "voices_by_language": langs})
+    out = {"voices_total": len(vs), "groups": groups,
+           "how_to_choose": "Pick the category that fits the user's use case, then call again with category=... for full details "
+                            "if needed. If the user is choosing a voice, offer 2-3 from the category to compare."}
     try:
-        r["usage"] = _get("/tts/usage")
+        out["usage"] = _get("/tts/usage")
     except Exception:
         pass
-    return r
+    return out
 
 
 @mcp.tool(annotations=_ann(read_only=True), description=(
