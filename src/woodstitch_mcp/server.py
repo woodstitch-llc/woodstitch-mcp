@@ -40,10 +40,13 @@ UA = f"woodstitch-mcp/{__version__}"
 INSTRUCTIONS = """Woodstitch: free text to speech, and paid human listeners who judge text-to-speech audio in blinded studies.
 
 Free text to speech: woodstitch_text_to_speech turns text into natural speech and returns a link where the
-user can play and download the MP3. Free, no payment needed. 43 voices (woodstitch_list_tts_voices): 7 natural
-English voices (the default; up to 5,000 characters per call) and 36 fast voices in English, Spanish, French,
-Hindi, Italian, Brazilian Portuguese, Japanese and Mandarin (up to 50,000 characters per call, one MP3). With no
-voice given, text up to 5,000 characters gets natural_june and longer text gets af_heart. For non-English text,
+user can play and download the MP3. Free, no payment needed. 92 voices (woodstitch_list_tts_voices): 56 natural
+English voices (the default; up to 5,000 characters per call), including 49 genre voices with a name, role and category
+(stories, explainers, documentary, characters, ads, faith, kids, trailers, horror, truecrime) for video narration, and 36
+fast voices in English, Spanish, French, Hindi, Italian, Brazilian Portuguese, Japanese and Mandarin (up to 50,000
+characters per call, one MP3). With no voice given, text up to 5,000 characters gets natural_june and longer text gets
+af_heart. When the user describes a genre or style (a horror narrator, a documentary voice, a hype trailer voice, a kids'
+story), call woodstitch_list_tts_voices and pick from that category (offer 2-3 to compare if they are casting). For non-English text,
 pass a voice of that language. Markdown, links and tables are cleaned up before reading. 30 free minutes of
 audio per account per day. In apps that support MCP Apps (such as claude.ai) a Woodstitch audio player is shown
 with each result, ready to play; the player_url link also works everywhere.
@@ -432,7 +435,8 @@ _TTS_UI = {"ui": {"resourceUri": TTS_PLAYER_URI}, "ui/resourceUri": TTS_PLAYER_U
 @mcp.tool(annotations=_ann(), meta=_TTS_UI, description=(
     "Free text to speech: turns text into natural-sounding speech. Returns player_url (a page to play and "
     "download the MP3) and mp3_url; links last 30 days. No charge. Markdown, links and tables are cleaned up "
-    "before reading. voice: an id from woodstitch_list_tts_voices. Natural English voices (natural_june, natural_heart, "
+    "before reading. voice: an id from woodstitch_list_tts_voices; genre voices (e.g. natural_arlo horror, natural_edmund documentary, "
+    "natural_duke trailer, natural_hazel kids) have a category there. Other natural English voices (natural_june, natural_heart, "
     "natural_bella, natural_michael, natural_fenrir, natural_emma, natural_george) take up to 5,000 characters per "
     "call; fast voices (English, Spanish, French, Hindi, Italian, Brazilian Portuguese, Japanese, Mandarin) take up "
     "to 50,000 characters per call as one MP3. Leave voice empty for the default: natural_june, or af_heart for "
