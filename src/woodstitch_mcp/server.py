@@ -40,9 +40,11 @@ UA = f"woodstitch-mcp/{__version__}"
 INSTRUCTIONS = """Woodstitch: free text to speech, and paid human listeners who judge text-to-speech audio in blinded studies.
 
 Free text to speech: woodstitch_text_to_speech turns text into natural speech and returns a link where the
-user can play and download the MP3. Free, no payment needed. 12 English voices (woodstitch_list_tts_voices).
-Up to 50,000 characters per call (about 50 minutes, one MP3). Markdown, links and tables are cleaned up before
-reading. 30 free minutes of
+user can play and download the MP3. Free, no payment needed. 42 voices (woodstitch_list_tts_voices): 6 natural
+English voices (the default; up to 5,000 characters per call) and 36 fast voices in English, Spanish, French,
+Hindi, Italian, Brazilian Portuguese, Japanese and Mandarin (up to 50,000 characters per call, one MP3). With no
+voice given, text up to 5,000 characters gets natural_heart and longer text gets af_heart. For non-English text,
+pass a voice of that language. Markdown, links and tables are cleaned up before reading. 30 free minutes of
 audio per account per day. In apps that support MCP Apps (such as claude.ai) a Woodstitch audio player is shown
 with each result, ready to play; the player_url link also works everywhere.
 
@@ -418,16 +420,23 @@ _TTS_UI = {"ui": {"resourceUri": TTS_PLAYER_URI}, "ui/resourceUri": TTS_PLAYER_U
 
 @mcp.tool(annotations=_ann(), meta=_TTS_UI, description=(
     "Free text to speech: turns text into natural-sounding speech. Returns player_url (a page to play and "
-    "download the MP3) and mp3_url; links last 30 days. No charge. Up to 50,000 characters per call, returned "
-    "as one MP3; markdown, links and tables are cleaned up before reading. Free allowance: 30 minutes of audio per account per day. voice: an id "
-    "from woodstitch_list_tts_voices (default af_heart, warm American female). speed: 0.5 to 2.0 (default 1.0)."))
-def woodstitch_text_to_speech(text: str, voice: str = "af_heart", speed: float = 1.0) -> dict:
-    return _post("/tts", {"text": text, "voice": voice, "speed": speed})
+    "download the MP3) and mp3_url; links last 30 days. No charge. Markdown, links and tables are cleaned up "
+    "before reading. voice: an id from woodstitch_list_tts_voices. Natural English voices (natural_heart, "
+    "natural_bella, natural_michael, natural_fenrir, natural_emma, natural_george) take up to 5,000 characters per "
+    "call; fast voices (English, Spanish, French, Hindi, Italian, Brazilian Portuguese, Japanese, Mandarin) take up "
+    "to 50,000 characters per call as one MP3. Leave voice empty for the default: natural_heart, or af_heart for "
+    "text over 5,000 characters. speed: 0.5 to 2.0 (default 1.0). Free allowance: 30 minutes of audio per account "
+    "per day."))
+def woodstitch_text_to_speech(text: str, voice: str = "", speed: float = 1.0) -> dict:
+    body = {"text": text, "speed": speed}
+    if voice:
+        body["voice"] = voice
+    return _post("/tts", body)
 
 
 @mcp.tool(annotations=_ann(read_only=True), description=(
-    "List the free text-to-speech voices (American and British English, female and male) with a short "
-    "description of each, plus today's remaining free minutes."))
+    "List the free text-to-speech voices with language, accent, gender, model (natural or fast), the most "
+    "characters each takes per call and a short description, plus today's remaining free minutes."))
 def woodstitch_list_tts_voices() -> dict:
     r = _get("/tts/voices")
     try:
